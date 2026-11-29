@@ -49,6 +49,8 @@
                                             RenderOptions.EdgeMode="Aliased">
                                     <StackPanel Orientation="Horizontal"
                                                     Margin="6,2,6,2">
+                                        <Button x:Name="PART_LoadTsv" Content="Load TSV…" Padding="6,0" Margin="0,0,4,0"
+                                                ToolTip="Replace the selection with exact paths from a TSV (FBX and PNG)."/>
                                         <Button x:Name="PART_ExportButton"
                                                     Margin="0"
                                                     ToolTip="Export selected files."

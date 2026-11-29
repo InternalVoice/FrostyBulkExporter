@@ -36,7 +36,7 @@
     <Optimize>true</Optimize>
   </PropertyGroup>
   
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(FrostyBinDir)' == ''">
     <Exec Command="xcopy /Y $(TargetPath) $(SolutionDir)$(OutDir)Plugins\" />
   </Target>
   
@@ -48,7 +48,7 @@
     <None Remove="Images\IncludeRecursive.png" />
   </ItemGroup>
   
-  <ItemGroup>
+  <ItemGroup Condition="'$(FrostyBinDir)' == ''">
     <ProjectReference Include="..\..\FrostyControls\FrostyControls.csproj">
       <Private>false</Private>
     </ProjectReference>
@@ -66,6 +66,16 @@
     <ProjectReference Include="..\TexturePlugin\TexturePlugin.csproj" />
   </ItemGroup>
   
+  <ItemGroup>
+    <Reference Include="Microsoft.VisualBasic"/>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(FrostyBinDir)' != ''">
+    <Reference Include="$(FrostyBinDir)\**\FrostyCore.dll;$(FrostyBinDir)\**\FrostyControls.dll;$(FrostyBinDir)\**\FrostySdk.dll;$(FrostyBinDir)\**\FrostyHash.dll;$(FrostyBinDir)\**\MeshSetPlugin.dll;$(FrostyBinDir)\**\SoundEditorPlugin.dll;$(FrostyBinDir)\**\TexturePlugin.dll;$(FrostyBinDir)\**\SharpDX.dll;$(FrostyBinDir)\**\SharpDX.Mathematics.dll">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
   <ItemGroup>
     <Resource Include="Images\BulkExporter.png" />
     <Resource Include="Images\Exclude.png" />

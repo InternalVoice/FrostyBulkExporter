@@ -1,0 +1,68 @@
+name: Build TSV exporter
+on:
+  push:
+    branches: [tsv-import]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Frosty Bulk Exporter v1.0.0.0 dependencies
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'FrostyBulkExporter.zip'
+          $url = 'https://github.com/IPdotSetAF/FrostyBulkExporter/releases/download/v1.0.0.0/FrostyBulkExporter.zip'
+          Invoke-WebRequest $url -OutFile $zip
+          $dir = Join-Path $env:RUNNER_TEMP 'frosty-release'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $editor = @(Get-ChildItem $dir -Filter FrostyEditor.exe -Recurse -File)
+          if ($editor.Count -ne 1) { throw "Expected one FrostyEditor.exe, found $($editor.Count)." }
+          "FROSTY_BIN=$($editor[0].DirectoryName)" >> $env:GITHUB_ENV
+      - name: Build net48 WPF plugin
+        shell: pwsh
+        run: |
+          dotnet build Plugins/BulkExporterPlugin/BulkExporterPlugin.csproj -c 'Release - Final' -p:Platform=x64 "-p:FrostyBinDir=$env:FROSTY_BIN" --output "$env:RUNNER_TEMP/plugin-output"
+      - name: Verify built plugin and TSV importer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = Join-Path $env:RUNNER_TEMP 'plugin-output/BulkExporterPlugin.dll'
+          $releasePlugin = @(Get-ChildItem -LiteralPath $env:FROSTY_BIN -Recurse -Filter BulkExporterPlugin.dll)
+          if ($releasePlugin.Count -ne 1) { throw 'Cannot identify original plugin in the release.' }
+          Copy-Item -LiteralPath $dll -Destination $releasePlugin[0].FullName -Force
+          $assembly = [Reflection.Assembly]::LoadFrom($releasePlugin[0].FullName)
+          if ($assembly.GetName().Name -ne 'BulkExporterPlugin') { throw 'Unexpected assembly name.' }
+          $resource = $assembly.GetManifestResourceNames() | Where-Object { $_ -like '*.g.resources' } | Select-Object -First 1
+          $reader = [Resources.ResourceReader]::new($assembly.GetManifestResourceStream($resource))
+          try {
+            $entries = @($reader.GetEnumerator() | ForEach-Object { $_.Key })
+            if ($entries -notcontains 'themes/generic.baml') { throw 'Missing compiled toolbar.' }
+          } finally { $reader.Close() }
+          $type = $assembly.GetType('BulkExporterPlugin.Models.TsvManifest', $true)
+          $method = $type.GetMethod('Read', [Reflection.BindingFlags]'NonPublic, Static')
+          $assets = @{ 'test/model' = 'SkinnedMeshAsset'; 'test/model_alt' = 'RigidMeshAsset'; 'test/texture' = 'TextureAsset' }
+          $lookup = [Func[string,string]]{ param($path) $assets[$path] }
+          $tsv = Join-Path $env:RUNNER_TEMP 'manifest-test.tsv'
+          function Check-Manifest($lines, $expected, $expectedErrors) {
+            [IO.File]::WriteAllText($tsv, (($lines -join "`r`n") -replace '\|', "`t"), [Text.UTF8Encoding]::new($true))
+            $errorsFound = [Collections.Generic.List[string]]::new()
+            $result = $method.Invoke($null, [object[]]@($tsv, $lookup, $errorsFound))
+            if (($result -join ',') -cne $expected -or $errorsFound.Count -ne $expectedErrors) {
+              throw "Expected $expected and $expectedErrors errors. Got $($result -join ',') and $errorsFound."
+            }
+          }
+          $header = 'Повний шлях у Frosty|Формат експорту|Тип ресурсу|Примітка'
+          Check-Manifest @($header,'test/model|FBX|SkinnedMeshAsset|"a','b"','TEST/MODEL|FBX|SkinnedMeshAsset|','test/texture|PNG|TextureAsset|') 'test/model,test/texture' 0
+          Check-Manifest @('type|path|format','RigidMeshAsset|test/model_alt|FBX') 'test/model_alt' 0
+          Check-Manifest @($header,'test/mode|FBX|RigidMeshAsset|','test/model|PNG|SkinnedMeshAsset|','test/texture|PNG|RigidMeshAsset|','test/model|FBX') '' 4
+          Check-Manifest @($header) '' 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrostyBulkExporter-TSV
+          path: ${{ runner.temp }}/plugin-output/BulkExporterPlugin.dll
+          if-no-files-found: error

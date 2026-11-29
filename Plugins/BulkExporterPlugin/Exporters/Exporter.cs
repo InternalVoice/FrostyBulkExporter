@@ -123,7 +123,7 @@ namespace BulkExporterPlugin.Exporters
                         filePath += '.' + format;
                         EnsureDirectoryExists(filePath);
 
-                        exporter.ExportFBX(meshAsset, filePath, settings.MeshVersion.ToString().Replace("FBX_", ""), settings.MeshScale.ToString(), settings.FlattenMesh, settings.SingleLOD, string.Empty, format, meshSet);
+                        WriteMesh(exporter, meshAsset, meshSet, filePath, settings, string.Empty);
 
                         task.Update(asset.Name, (progress / (double)total) * 100.0);
                         progress++;
@@ -153,7 +153,7 @@ namespace BulkExporterPlugin.Exporters
 
                         try
                         {
-                            exporter.ExportFBX(meshAsset, filePath, settings.MeshVersion.ToString().Replace("FBX_", ""), settings.MeshScale.ToString(), settings.FlattenMesh, settings.SingleLOD, settings.SkeletonPath, format, meshSet);
+                            WriteMesh(exporter, meshAsset, meshSet, filePath, settings, settings.SkeletonPath);
                             exported.SkinnedMeshCount++;
                         }
                         catch (IndexOutOfRangeException)
@@ -175,15 +175,12 @@ namespace BulkExporterPlugin.Exporters
                         if (textureAsset == null)
                             continue;
 
-                        ResAssetEntry resEntry = App.AssetManager.GetResEntry(textureAsset.Resource);
-                        Texture texture = App.AssetManager.GetResAs<Texture>(resEntry);
-
                         var filePath = CreateAssetFilePath(path, commonPath, asset.Name, settings.Flatten);
                         var format = settings.TextureFormat.ToString().ToLower();
                         filePath += '.' + format;
                         EnsureDirectoryExists(filePath);
 
-                        textureExporter.Export(texture, filePath, "*." + format);
+                        WriteTexture(textureExporter, textureAsset, filePath, settings);
 
                         task.Update(asset.Name, (progress / (double)total) * 100.0);
                         progress++;
@@ -222,6 +219,94 @@ namespace BulkExporterPlugin.Exporters
                 App.Logger.Log("Bulk Exported total of {0} assets to {1}", exported.Total, path);
             });
 
+        }
+
+        private static void WriteMesh(FBXExporter exporter, dynamic meshAsset, MeshSet meshSet, string filePath, BulkExportSetting settings, string skeleton)
+        {
+            exporter.ExportFBX(meshAsset, filePath, settings.MeshVersion.ToString().Replace("FBX_", ""),
+                settings.MeshScale.ToString(), settings.FlattenMesh, settings.SingleLOD, skeleton,
+                settings.MeshFormat.ToString().ToLowerInvariant(), meshSet);
+        }
+
+        private static void WriteTexture(TextureExporter exporter, dynamic textureAsset, string filePath, BulkExportSetting settings)
+        {
+            ResAssetEntry resource = App.AssetManager.GetResEntry(textureAsset.Resource);
+            Texture texture = App.AssetManager.GetResAs<Texture>(resource);
+            exporter.Export(texture, filePath, "*." + settings.TextureFormat.ToString().ToLowerInvariant());
+        }
+
+        internal static void ExportManifest(AssetCollection assets, string rootPath, BulkExportSetting settings)
+        {
+            var selected = new List<EbxAssetEntry>();
+            if (settings.ExportMeshes) selected.AddRange(assets.Meshes);
+            if (settings.ExportSkinnedMeshes) selected.AddRange(assets.SkinnedMeshes);
+            if (settings.ExportTextures) selected.AddRange(assets.Textures);
+
+            var errors = new List<string>();
+            int written = 0;
+            FrostyTaskWindow.Show("Export TSV selection", "", task =>
+            {
+                var textureExporter = new TextureExporter();
+                string stageDirectory = Path.Combine(Path.GetTempPath(), "Frosty-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(stageDirectory);
+                try
+                {
+                    foreach (var entry in selected)
+                    {
+                        try
+                        {
+                            bool texture = TextureAssetTypes.Contains(entry.Type);
+                            string extension = texture ? ".png" : ".fbx";
+                            string staged = Path.Combine(stageDirectory, Guid.NewGuid().ToString("N") + extension);
+                            dynamic asset = GetAsset(entry);
+                            if (texture)
+                                WriteTexture(textureExporter, asset, staged, settings);
+                            else
+                            {
+                                ulong resourceId = asset.MeshSetResource;
+                                var mesh = App.AssetManager.GetResAs<MeshSet>(App.AssetManager.GetResEntry(resourceId));
+                                WriteMesh(new FBXExporter(task), asset, mesh, staged, settings, string.Empty);
+                            }
+
+                            if (!File.Exists(staged) || new FileInfo(staged).Length == 0)
+                                throw new IOException("The exporter did not produce a file.");
+
+                            string destination = Path.Combine(rootPath, entry.Name.Replace('/', Path.DirectorySeparatorChar) + extension);
+                            EnsureDirectoryExists(destination);
+                            string pending = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                            try
+                            {
+                                File.Copy(staged, pending);
+                                if (File.Exists(destination)) File.Replace(pending, destination, null);
+                                else File.Move(pending, destination);
+                            }
+                            finally
+                            {
+                                File.Delete(pending);
+                            }
+                            File.Delete(staged);
+                            written++;
+                        }
+                        catch (Exception ex)
+                        {
+                            string error = entry.Name + ": " + ex.Message;
+                            errors.Add(error);
+                            App.Logger.LogError("{0}", error);
+                        }
+                        task.Update(entry.Name, 100.0 * (written + errors.Count) / selected.Count);
+                    }
+                }
+                finally
+                {
+                    Directory.Delete(stageDirectory, true);
+                }
+            });
+            string summary = $"Exported {written} of {selected.Count} assets to {rootPath}.";
+            App.Logger.Log("{0}", summary);
+            if (errors.Count > 0)
+                summary += Environment.NewLine + string.Join(Environment.NewLine, errors.Take(6)) +
+                    (errors.Count > 6 ? Environment.NewLine + "See the Frosty log for the full list." : "");
+            System.Windows.MessageBox.Show(summary, "Bulk Export");
         }
 
         private static dynamic GetAsset(EbxAssetEntry asset)
