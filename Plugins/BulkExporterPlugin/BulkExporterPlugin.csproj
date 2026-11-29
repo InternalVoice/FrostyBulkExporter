@@ -68,6 +68,7 @@
   
   <ItemGroup>
     <Reference Include="Microsoft.VisualBasic"/>
+    <Reference Include="Microsoft.CSharp"/>
   </ItemGroup>
 
   <ItemGroup Condition="'$(FrostyBinDir)' != ''">
