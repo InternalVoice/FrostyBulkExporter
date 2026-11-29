@@ -29,6 +29,8 @@ jobs:
           dotnet build Plugins/BulkExporterPlugin/BulkExporterPlugin.csproj -c 'Release - Final' -p:Platform=x64 "-p:FrostyBinDir=$env:FROSTY_BIN" --output "$env:RUNNER_TEMP/plugin-output"
       - name: Verify built plugin and TSV importer
         shell: powershell
+        env:
+          TSV_TEST_HEADER: 'Повний шлях у Frosty|Формат експорту|Тип ресурсу|Примітка'
         run: |
           $ErrorActionPreference = 'Stop'
           $dll = Join-Path $env:RUNNER_TEMP 'plugin-output/BulkExporterPlugin.dll'
@@ -56,7 +58,7 @@ jobs:
               throw "Expected $expected and $expectedErrors errors. Got $($result -join ',') and $errorsFound."
             }
           }
-          $header = 'Повний шлях у Frosty|Формат експорту|Тип ресурсу|Примітка'
+          $header = $env:TSV_TEST_HEADER
           Check-Manifest @($header,'test/model|FBX|SkinnedMeshAsset|"a','b"','TEST/MODEL|FBX|SkinnedMeshAsset|','test/texture|PNG|TextureAsset|') 'test/model,test/texture' 0
           Check-Manifest @('type|path|format','RigidMeshAsset|test/model_alt|FBX') 'test/model_alt' 0
           Check-Manifest @($header,'test/mode|FBX|RigidMeshAsset|','test/model|PNG|SkinnedMeshAsset|','test/texture|PNG|RigidMeshAsset|','test/model|FBX') '' 4
