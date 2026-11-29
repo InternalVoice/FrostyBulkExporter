@@ -47,13 +47,15 @@ jobs:
           } finally { $reader.Close() }
           $type = $assembly.GetType('BulkExporterPlugin.Models.TsvManifest', $true)
           $method = $type.GetMethod('Read', [Reflection.BindingFlags]'NonPublic, Static')
+          $signature = [Func[string,Func[string,string],Collections.Generic.List[string],Collections.Generic.List[string]]]
+          $readManifest = $method.CreateDelegate($signature)
           $assets = @{ 'test/model' = 'SkinnedMeshAsset'; 'test/model_alt' = 'RigidMeshAsset'; 'test/texture' = 'TextureAsset' }
           $lookup = [Func[string,string]]{ param($path) $assets[$path] }
           $tsv = Join-Path $env:RUNNER_TEMP 'manifest-test.tsv'
           function Check-Manifest($lines, $expected, $expectedErrors) {
             [IO.File]::WriteAllText($tsv, (($lines -join "`r`n") -replace '\|', "`t"), [Text.UTF8Encoding]::new($true))
             $errorsFound = [Collections.Generic.List[string]]::new()
-            $result = $method.Invoke($null, [object[]]@($tsv, $lookup, $errorsFound))
+            $result = $readManifest.Invoke($tsv, $lookup, $errorsFound)
             if (($result -join ',') -cne $expected -or $errorsFound.Count -ne $expectedErrors) {
               throw "Expected $expected and $expectedErrors errors. Got $($result -join ',') and $errorsFound."
             }
